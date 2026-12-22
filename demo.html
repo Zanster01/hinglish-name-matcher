@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HinglishNameMatcher — offline demo</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;line-height:1.5;color:#1a1a1a}
+  h1{font-size:1.5rem} .sub{color:#555}
+  textarea,input{width:100%;padding:.6rem;font-size:1rem;border:1px solid #bbb;border-radius:8px;box-sizing:border-box}
+  .row{display:flex;gap:.5rem}.row input{flex:1}
+  button{padding:.6rem 1.1rem;font-size:1rem;border:0;border-radius:8px;background:#146c2e;color:#fff;cursor:pointer}
+  .card{border:1px solid #ddd;border-radius:10px;padding:.8rem 1rem;margin:.6rem 0}
+  .score{font-variant-numeric:tabular-nums;color:#146c2e;font-weight:600}
+  .note{background:#fff8e1;border:1px solid #e6c860;border-radius:8px;padding:.7rem 1rem}
+  code{background:#f2f2f2;padding:.1rem .3rem;border-radius:4px}
+</style>
+</head>
+<body>
+<h1>🇮🇳 HinglishNameMatcher</h1>
+<p class="sub">Indian name dedupe: transliteration, initials, abbreviations and
+order swaps → clusters with match scores. Fully offline — this file makes no
+network calls. All sample people are fictional.</p>
+
+<h2>Score two names</h2>
+<div class="row">
+  <input id="a" value="RAMESH KUMAR">
+  <input id="b" value="Ramesh Kr.">
+  <button onclick="scorePair()">Score</button>
+</div>
+<p id="pair"></p>
+
+<h2>Cluster a list</h2>
+<textarea id="names" rows="10">RAMESH KUMAR
+Ramesh Kr.
+Kumar Ramesh
+R. Kumar
+रमेश कुमार
+Suresh Kumar
+SURESH KR
+Priya Sharma
+P. Sharma
+Mohammad Zafar
+Md. Jafar
+Anil Verma
+Anil Warma</textarea>
+<p><button onclick="cluster()">Cluster duplicates</button>
+   threshold <input id="th" type="number" step="0.01" min="0" max="1" value="0.82" style="width:6rem"></p>
+<div id="out"></div>
+
+<p class="note"><strong>Honest limit:</strong> name similarity is not identity.
+Two different people can share a name, and initials (<code>R. Kumar</code>) are
+ambiguous. Review clusters before merging real records. Full CLI + synthetic
+benchmark (precision 0.952 / recall 0.982 on generated data) in the repo README.</p>
+
+<script>
+const ABBR={kr:"kumar",ku:"kumar",ch:"chandra",md:"mohammad",mohd:"mohammad",
+  mohammed:"mohammad",muhammad:"mohammad",ahmed:"ahmad",sinh:"singh",pr:"prasad"};
+const DEV={"रमेश":"ramesh","सुरेश":"suresh","कुमार":"kumar","सिंह":"singh","शर्मा":"sharma",
+  "वर्मा":"verma","गुप्ता":"gupta","यादव":"yadav","मिश्रा":"mishra","पटेल":"patel",
+  "खान":"khan","अहमद":"ahmad","मोहम्मद":"mohammad","प्रिया":"priya","नेहा":"neha",
+  "अनिल":"anil","सुनील":"sunil","विजय":"vijay","राहुल":"rahul","अमित":"amit","पूजा":"pooja"};
+const HON=new Set(["shri","sri","mr","mrs","ms","miss","dr","late","smt"]);
+function tokens(name){
+  let t=name.toLowerCase().replace(/[-_/]/g," ").replace(/[^\w\s\u0900-\u097F]/g," ").split(/\s+/).filter(Boolean)
+    .map(x=>ABBR[DEV[x]||x]||DEV[x]||x);
+  const kept=t.filter(x=>!HON.has(x)); return kept.length?kept:t;
+}
+function phon(t){
+  for(const [a,b] of [["ph","f"],["bh","b"],["dh","d"],["th","t"],["gh","g"],["kh","k"],
+    ["jh","j"],["chh","ch"],["sh","s"],["w","v"],["z","j"],["q","k"],["ee","i"],["oo","u"],
+    ["aa","a"],["ai","e"],["au","o"],["er","ar"],["y","i"]]) t=t.split(a).join(b);
+  t=t.replace(/(.)\1+/g,"$1").replace(/h(?=[bcdfgjklmnpqrstv])/g,"");
+  if(t.length>3&&t.endsWith("a"))t=t.slice(0,-1);
+  return t;
+}
+function lev(a,b){const p=Array.from({length:b.length+1},(_,i)=>i);
+  for(let i=1;i<=a.length;i++){let prev=p[0];p[0]=i;
+    for(let j=1;j<=b.length;j++){const cur=p[j];
+      p[j]=Math.min(p[j]+1,p[j-1]+1,prev+(a[i-1]!==b[j-1]));prev=cur;}}
+  return p[b.length];}
+function tokScore(a,b){
+  if(a===b)return 1;
+  if(a.length===1||b.length===1)return a[0]===b[0]?0.85:0;
+  if(phon(a)===phon(b))return 0.94;
+  let r=1-lev(a,b)/Math.max(a.length,b.length);
+  if(a.startsWith(b)||b.startsWith(a))r=Math.max(r,0.72);
+  return r;
+}
+function matchScore(A,B){
+  const a=tokens(A),b=tokens(B); if(!a.length||!b.length)return 0;
+  const dir=(s,d)=>s.reduce((sum,x)=>sum+Math.max(...d.map(y=>tokScore(x,y))),0)/s.length;
+  return (dir(a,b)+dir(b,a))/2;
+}
+function scorePair(){
+  const a=document.getElementById("a").value,b=document.getElementById("b").value;
+  const s=matchScore(a,b);
+  document.getElementById("pair").innerHTML=
+    `<span class="score">${s.toFixed(2)}</span> — ${s>=0.82?"MATCH (≥ 0.82)":"no match (< 0.82)"}`;
+}
+function cluster(){
+  const th=parseFloat(document.getElementById("th").value)||0.82;
+  const names=[...new Set(document.getElementById("names").value.split("\n").map(s=>s.trim()).filter(Boolean))];
+  const parent=names.map((_,i)=>i);
+  const find=x=>parent[x]===x?x:(parent[x]=find(parent[x]));
+  for(let i=0;i<names.length;i++)for(let j=i+1;j<names.length;j++)
+    if(matchScore(names[i],names[j])>=th)parent[find(i)]=find(j);
+  const groups={};
+  names.forEach((n,i)=>{(groups[find(i)]=groups[find(i)]||[]).push(n);});
+  const list=Object.values(groups).sort((x,y)=>y.length-x.length);
+  document.getElementById("out").innerHTML=
+    `<p><strong>${names.length} names → ${list.length} clusters</strong> (threshold ${th})</p>`+
+    list.map(g=>`<div class="card"><strong>${g[0]}</strong> (${g.length} spelling${g.length>1?"s":""})<br>`+
+      g.map(n=>`<span class="score">${matchScore(n,g[0]).toFixed(2)}</span> ${n}`).join("<br>")+"</div>").join("");
+}
+scorePair(); cluster();
+</script>
+</body>
+</html>
